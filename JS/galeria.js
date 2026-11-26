@@ -15,7 +15,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             return;
         }
 
-        galeriaGrid.innerHTML = animales.map(animal => {
+        galeriaGrid.innerHTaML = animales.map(animal => {
             let imgUrl = animal.imagen_url || `/img/${animal.tipo === "Perro" ? "perro.png" : "gato.png"}`;
             if (imgUrl.startsWith('/uploads/')) imgUrl = API_URL + imgUrl;
             

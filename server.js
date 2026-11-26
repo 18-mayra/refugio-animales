@@ -4,6 +4,7 @@ require("dotenv").config();
 
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
 const path = require("path");
 const fs = require("fs");
 const db = require("./db");
@@ -13,7 +14,7 @@ const cookieParser = require("cookie-parser");
 // 🔐 MIDDLEWARES
 const auth = require("./middlewares/authMiddleware");
 const role = require("./middlewares/roleMiddleware");
-const auditoria = require("./middlewares/auditoria");
+const { codigoLimiter, registroLimiter, contactoLimiter } = require("./middlewares/rateLimit");
 
 // 📦 RUTAS
 const usuariosRoutes = require("./routes/usuarios");
@@ -21,7 +22,6 @@ const animalesRoutes = require("./routes/animales");
 const adopcionesRoutes = require("./routes/adopciones");
 const adminRoutes = require("./routes/adminRoutes");
 const passwordRoutes = require("./routes/passwordRoutes");
-const mfaRoutes = require("./routes/mfaRoutes");
 const sessionRoutes = require("./routes/sessionRoutes");
 const tokenRoutes = require("./routes/tokenRoutes");
 const userSettingsRoutes = require("./routes/userSettings");
@@ -43,87 +43,87 @@ app.set("trust proxy", 1);
 // =============================
 // 🔒 SEGURIDAD BASE
 // =============================
+// CSP desactivada porque las páginas usan scripts inline, YouTube y Google Fonts.
+// crossOriginResourcePolicy desactivada para que las imágenes se vean en la app.
+app.use(helmet({ crossOriginResourcePolicy: false, contentSecurityPolicy: false }));
 app.use(cookieParser());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "100kb" }));
+app.use(express.urlencoded({ extended: true, limit: "100kb" }));
 
 // =============================
-// 📁 ARCHIVOS ESTÁTICOS
+// 🌐 CORS (lista blanca real)
 // =============================
-app.use(express.static(__dirname));
+const origenesExtra = (process.env.CORS_ORIGINS || "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+const allowedOrigins = [
+    "http://localhost:5500",
+    "http://127.0.0.1:5500",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:8100",
+    "http://127.0.0.1:8100",
+    "capacitor://localhost",
+    "http://localhost",
+    "https://localhost",
+    
+    // ✅ Tu URL NUEVA de Render
+    "https://refugio-animales-3y0u.onrender.com",
+    "https://www.refugio-animales-3y0u.onrender.com",
+    
+    ...origenesExtra
+];
+
+const corsOptions = {
+    origin: function (origin, callback) {
+        // Sin Origin: misma página, apps móviles, Postman
+        if (!origin) return callback(null, true);
+        if (allowedOrigins.includes(origin)) return callback(null, true);
+        console.warn("⚠️ CORS bloqueado para:", origin);
+        return callback(null, false);
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "CSRF-Token", "X-Requested-With", "Accept", "Origin"],
+    exposedHeaders: ["Content-Length"],
+    preflightContinue: false,
+    optionsSuccessStatus: 200
+};
+
+app.use(cors(corsOptions));
+
+// =============================
+// 🚦 LÍMITES DE INTENTOS
+// =============================
+app.use("/api/usuarios/login", codigoLimiter);
+app.post("/api/usuarios/registro", registroLimiter);
+app.use("/api/password", codigoLimiter);
+app.post("/api/contacto", contactoLimiter);
+
+// =============================
+// 📁 ARCHIVOS ESTÁTICOS (solo carpetas públicas)
+// =============================
+// ⚠️ NO se sirve __dirname completo: expondría server.js, routes/, .env, etc.
 app.use("/uploads", express.static(path.join(__dirname, "public/uploads")));
 app.use("/img", express.static(path.join(__dirname, "img")));
 app.use("/CSS", express.static(path.join(__dirname, "CSS")));
 app.use("/JS", express.static(path.join(__dirname, "JS")));
 
 // =============================
-// 🏠 RUTAS PRINCIPALES (HTML)
+// 🏠 PÁGINAS HTML
 // =============================
 app.get("/", (req, res) => {
     res.sendFile(path.join(__dirname, "index.html"));
 });
-app.get("/index.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "index.html"));
-});
-app.get("/login.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "login.html"));
-});
-app.get("/registro.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "registro.html"));
-});
-app.get("/perros.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "perros.html"));
-});
-app.get("/gatos.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "gatos.html"));
-});
-app.get("/admin.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "admin.html"));
-});
-app.get("/recuperar.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "recuperar.html"));
-});
-app.get("/contactanos.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "contactanos.html"));
-});
-app.get("/solicitud.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "solicitud.html"));
-});
-app.get("/galeria.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "galeria.html"));
-});
-app.get("/refugio.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "refugio.html"));
-});
-app.get("/editar.html", (req, res) => {
-    res.sendFile(path.join(__dirname, "editar.html"));
-});
 
-// =============================
-// 🌐 CORS - ACTUALIZADO PARA RENDER
-// =============================
-const allowedOrigins = [
-    "http://localhost:5500",
-    "http://127.0.0.1:5500",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "https://refugio-animales.onrender.com",      // ✅ Tu dominio de Render
-    "https://www.refugio-animales.onrender.com"   // ✅ Con www
-];
-
-app.use(cors({
-    origin: function (origin, callback) {
-        if (!origin) return callback(null, true);
-        if (allowedOrigins.includes(origin)) {
-            return callback(null, true);
-        }
-        console.log("CORS bloqueado para:", origin);
-        return callback(null, true);
-    },
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "CSRF-Token", "X-Requested-With"]
-}));
+// Sirve cualquier "nombre.html" de la raíz (solo letras, números, - y _)
+app.get(/^\/([A-Za-z0-9_-]+)\.html$/, (req, res, next) => {
+    const archivo = path.join(__dirname, `${req.params[0]}.html`);
+    if (!fs.existsSync(archivo)) return next();
+    res.sendFile(archivo);
+});
 
 // =============================
 // 🔐 CSRF CONFIG
@@ -132,7 +132,7 @@ const csrfProtection = csrf({
     cookie: {
         httpOnly: true,
         sameSite: "lax",
-        secure: process.env.NODE_ENV === "production" // ✅ true en producción
+        secure: process.env.NODE_ENV === "production"
     }
 });
 
@@ -141,7 +141,14 @@ app.get("/api/csrf-token", csrfProtection, (req, res) => {
 });
 
 app.use((req, res, next) => {
-    if (req.method === "GET") return next();
+    // Preflight CORS y lecturas no necesitan CSRF
+    if (req.method === "OPTIONS" || req.method === "GET") return next();
+
+    // Peticiones con JWT (app móvil): el navegador no envía este header solo,
+    // por lo que no son vulnerables a CSRF. El JWT se valida en cada ruta.
+    if (req.headers.authorization && req.headers.authorization.startsWith("Bearer ")) {
+        return next();
+    }
 
     const rutasPublicas = [
         "/api/usuarios/login",
@@ -150,16 +157,12 @@ app.use((req, res, next) => {
         "/api/usuarios/login/verificar-codigo",
         "/api/usuarios/logout",
         "/api/usuarios/refresh",
-        "/api/mfa/send",
-        "/api/mfa/verify",
         "/api/password/recuperar",
         "/api/password/reset",
         "/api/contacto"
     ];
 
-    if (rutasPublicas.includes(req.path)) {
-        return next();
-    }
+    if (rutasPublicas.includes(req.path)) return next();
 
     return csrfProtection(req, res, next);
 });
@@ -168,11 +171,11 @@ app.use((req, res, next) => {
 // 🔎 BÚSQUEDA Y FILTROS
 // =============================
 app.get("/busqueda", (req, res) => {
-    const texto = req.query.texto;
+    const texto = typeof req.query.texto === "string" ? req.query.texto.trim().slice(0, 60) : "";
     if (!texto) return res.json([]);
-    
+
     db.query(
-        "SELECT * FROM animales WHERE nombre LIKE ? OR raza LIKE ? AND estado = 'Disponible'",
+        "SELECT * FROM animales WHERE (nombre LIKE ? OR raza LIKE ?) AND estado = 'Disponible'",
         [`%${texto}%`, `%${texto}%`],
         (err, result) => {
             if (err) return res.status(500).json({ error: "Error" });
@@ -182,20 +185,24 @@ app.get("/busqueda", (req, res) => {
 });
 
 app.get("/filtro", (req, res) => {
-    const { edad, tipo } = req.query;
+    const edad = typeof req.query.edad === "string" ? req.query.edad : "";
+    const tipo = typeof req.query.tipo === "string" ? req.query.tipo : "";
+
     let sql = "SELECT * FROM animales WHERE estado = 'Disponible'";
-    let params = [];
-    
+    const params = [];
+
     if (edad) {
-        const [min, max] = edad.split("-");
-        sql += " AND edad BETWEEN ? AND ?";
-        params.push(parseInt(min), parseInt(max));
+        const [min, max] = edad.split("-").map((n) => parseInt(n, 10));
+        if (Number.isInteger(min) && Number.isInteger(max)) {
+            sql += " AND edad BETWEEN ? AND ?";
+            params.push(min, max);
+        }
     }
-    if (tipo && tipo !== "") {
+    if (tipo) {
         sql += " AND tipo = ?";
         params.push(tipo);
     }
-    
+
     db.query(sql, params, (err, result) => {
         if (err) return res.status(500).json({ error: "Error" });
         res.json(result);
@@ -203,39 +210,33 @@ app.get("/filtro", (req, res) => {
 });
 
 // =============================
-// 📧 ENDPOINT DE PRUEBA EMAIL
+// 📧 PRUEBA DE EMAIL (solo admin, se envía a su propio correo)
 // =============================
-app.get("/test-email", async (req, res) => {
-    console.log("🧪 Probando envío de email con Brevo...");
-    
-    const resultado = await enviarCorreo(
-        "psgm.3112@gmail.com",
-        "✅ Prueba Brevo - Refugio de Animales",
-        "Si estás leyendo esto, la configuración de Brevo funciona perfectamente.",
-        `<div style="font-family: Arial, sans-serif; max-width: 600px;">
-            <h2 style="color: #4CAF50;">🐾 ¡Prueba exitosa!</h2>
-            <p>La configuración de <strong>Brevo</strong> está funcionando correctamente.</p>
-            <p>📧 Email: ${process.env.EMAIL_USER}</p>
-            <p>🕐 Fecha: ${new Date().toLocaleString()}</p>
-            <hr>
-            <p>Refugio de Animales 🎉</p>
-        </div>`
-    );
-    
-    if (resultado.success) {
-        res.send(`<h1 style="color:green;">✅ Email enviado correctamente</h1><p>Message ID: ${resultado.messageId}</p><a href="/">Volver</a>`);
-    } else {
-        res.status(500).send(`<h1 style="color:red;">❌ Error al enviar email</h1><p>${JSON.stringify(resultado.error)}</p><a href="/">Volver</a>`);
+app.get("/test-email", auth, role("admin", "superadmin"), async (req, res) => {
+    try {
+        const resultado = await enviarCorreo(
+            req.usuario.email,
+            "✅ Prueba de correo - Refugio de Animales",
+            "La configuración de correo funciona correctamente.",
+            `<div style="font-family: Arial, sans-serif; max-width: 600px;">
+                <h2 style="color: #4CAF50;">🐾 ¡Prueba exitosa!</h2>
+                <p>La configuración de correo está funcionando.</p>
+                <p>🕐 Fecha: ${new Date().toLocaleString()}</p>
+            </div>`
+        );
+        res.json({ ok: !!(resultado && resultado.success) });
+    } catch (error) {
+        console.error("❌ Error en test-email:", error.message);
+        res.status(500).json({ ok: false });
     }
 });
 
 // =============================
-// 🔐 ENDPOINT PARA VERIFICAR TOKEN Y ROL
+// 🔐 VERIFICAR TOKEN Y ROL
 // =============================
 app.get("/api/verificar-admin", auth, (req, res) => {
-    console.log("🔍 Verificando admin:", req.usuario);
-    res.json({ 
-        autenticado: true, 
+    res.json({
+        autenticado: true,
         usuario: req.usuario,
         esAdmin: req.usuario?.rol === "admin" || req.usuario?.rol === "superadmin"
     });
@@ -248,26 +249,41 @@ app.get("/api/verificar-admin", auth, (req, res) => {
 // 1. Rutas públicas (GET de animales)
 app.use("/animales", animalesRoutes);
 
-// 2. Rutas de ADMIN (solo requieren auth)
+// 2. Rutas de ADMIN
 app.use("/admin/animales", auth, animalesRoutes);
 app.use("/api/admin", auth, adminRoutes);
 
-// 3. Rutas con autenticación básica
+// 3. Adopciones
 app.use("/api/adopciones", auth, adopcionesRoutes);
 
-// ============================================================
-// 🔥 IMPORTANTE: El auth está COMENTADO para que las rutas públicas funcionen
-// Las rutas protegidas ya tienen auth dentro de usuarios.js
-// ============================================================
-// app.use("/api/usuarios", auth, usuariosRoutes);  // ← COMENTADO (no se usa)
-app.use("/api/usuarios", usuariosRoutes);  // ← ACTIVO (sin auth, las protegidas tienen auth interno)
+// 4. Usuarios (las rutas protegidas usan auth dentro de usuarios.js)
+app.use("/api/usuarios", usuariosRoutes);
 
 app.use("/api/password", passwordRoutes);
 app.use("/api/contacto", contactoRoutes);
-app.use("/api/mfa", mfaRoutes);
 app.use("/api/sessions", auth, sessionRoutes);
 app.use("/api/token", auth, tokenRoutes);
 app.use("/api/settings", auth, userSettingsRoutes);
+
+// =============================
+// ⚠️ MANEJO DE ERRORES
+// =============================
+app.use((err, req, res, next) => {
+    if (err.code === "EBADCSRFTOKEN") {
+        return res.status(403).json({ error: "Token CSRF inválido o ausente" });
+    }
+    if (err.type === "entity.too.large") {
+        return res.status(413).json({ error: "Solicitud demasiado grande" });
+    }
+    if (err.type === "entity.parse.failed") {
+        return res.status(400).json({ error: "JSON inválido" });
+    }
+    if (err.name === "MulterError" || (err.message && err.message.startsWith("Solo imágenes"))) {
+        return res.status(400).json({ error: err.message });
+    }
+    console.error("❌ Error no controlado:", err.message);
+    res.status(500).json({ error: "Error interno del servidor" });
+});
 
 // =============================
 // 🚀 SERVIDOR
@@ -275,18 +291,11 @@ app.use("/api/settings", auth, userSettingsRoutes);
 const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, () => {
-    console.log(`\n╔══════════════════════════════════════════════════╗`);
-    console.log(`║     🐾 REFUGIO DE ANIMALES - SERVIDOR 🐾        ║`);
-    console.log(`╠══════════════════════════════════════════════════╣`);
-    console.log(`║ 🚀 Servidor:    http://localhost:${PORT}              ║`);
-    console.log(`║ ✅ MySQL:       Conectado correctamente          ║`);
-    console.log(`║ 📧 Brevo:       ${process.env.EMAIL_USER?.substring(0, 25) || 'Configurado'}...        ║`);
-    console.log(`║ 🔐 Modo:        ${(process.env.NODE_ENV || "development").padEnd(27)}║`);
-    console.log(`║ ⏰ Inactividad:  2 minutos                       ║`);
-    console.log(`╠══════════════════════════════════════════════════╣`);
-    console.log(`║ 📱 ACCESOS:                                      ║`);
-    console.log(`║    Login:     http://localhost:${PORT}/login.html     ║`);
-    console.log(`║    Registro:  http://localhost:${PORT}/registro.html  ║`);
-    console.log(`║    Test Email: http://localhost:${PORT}/test-email   ║`);
-    console.log(`╚══════════════════════════════════════════════════╝\n`);
+    console.log("\n==================================================");
+    console.log("   🐾 REFUGIO DE ANIMALES - SERVIDOR");
+    console.log("==================================================");
+    console.log(`🚀 Servidor:    http://localhost:${PORT}`);
+    console.log(`🔐 Modo:        ${process.env.NODE_ENV || "development"}`);
+    console.log(`⏰ Inactividad: ${process.env.INACTIVIDAD_MINUTOS || 15} minutos`);
+    console.log("==================================================\n");
 });

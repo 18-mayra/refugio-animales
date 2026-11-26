@@ -1,72 +1,60 @@
-// utils/mailer.js - Configuración de Brevo para envío de emails
-require("dotenv").config();
+// utils/mailer.js - Envío de correos con Brevo
+// (dotenv ya lo carga server.js antes de importar este archivo)
 
-// ============================================================
-// ✅ CÓDIGO ORIGINAL DE BREVO (ACTIVO EN PRODUCCIÓN)
-// ============================================================
 const SibApiV3Sdk = require("sib-api-v3-sdk");
 
-// Configurar Brevo
 const defaultClient = SibApiV3Sdk.ApiClient.instance;
-const apiKey = defaultClient.authentications["api-key"];
-apiKey.apiKey = process.env.BREVO_API_KEY;
+defaultClient.authentications["api-key"].apiKey = process.env.BREVO_API_KEY;
 
 const apiInstance = new SibApiV3Sdk.TransactionalEmailsApi();
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 /**
  * Envía un correo usando Brevo
- * @param {string} para - Email del destinatario
+ * @param {string} para   - Email del destinatario
  * @param {string} asunto - Asunto del correo
- * @param {string} texto - Contenido en texto plano
- * @param {string} html - Contenido en HTML (opcional)
- * @returns {Promise<object>} - Resultado del envío
+ * @param {string} texto  - Contenido en texto plano
+ * @param {string} html   - Contenido en HTML (opcional)
+ * @returns {Promise<{success: boolean, messageId?: string, error?: string}>}
  */
 const enviarCorreo = async (para, asunto, texto, html = null) => {
-    // Extraer código para mostrar en consola (debugging)
-    let codigo = null;
-    if (html) {
-        const match = html.match(/\d{6}/);
-        if (match) codigo = match[0];
-    }
-    if (!codigo && texto) {
-        const match = texto.match(/\d{6}/);
-        if (match) codigo = match[0];
-    }
-    
-    if (codigo) {
-        console.log(`\n🔑 Código generado para ${para}: ${codigo}`);
-    }
-
-    // ============================================================
-    // ✅ ENVÍO REAL DEL EMAIL (ACTIVO EN PRODUCCIÓN)
-    // ============================================================
     try {
+        if (!process.env.BREVO_API_KEY) {
+            throw new Error("BREVO_API_KEY no está configurada");
+        }
         if (!process.env.EMAIL_USER) {
             throw new Error("EMAIL_USER no está configurado");
         }
-
-        const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
-        sendSmtpEmail.to = [{ email: para }];
-        sendSmtpEmail.sender = { 
-            email: process.env.EMAIL_USER, 
-            name: "Refugio de Animales" 
-        };
-        sendSmtpEmail.subject = asunto;
-        
-        if (html) {
-            sendSmtpEmail.htmlContent = html;
-        } else {
-            sendSmtpEmail.textContent = texto;
+        if (typeof para !== "string" || !EMAIL_REGEX.test(para.trim())) {
+            throw new Error("Destinatario inválido");
         }
 
-        console.log(`📧 Enviando email a: ${para}`);
+        // Sin saltos de línea y con largo máximo
+        const asuntoLimpio = String(asunto ?? "").replace(/[\r\n]+/g, " ").slice(0, 200);
+
+        const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
+        sendSmtpEmail.to = [{ email: para.trim() }];
+        sendSmtpEmail.sender = {
+            email: process.env.EMAIL_USER,
+            name: "Refugio de Animales"
+        };
+        sendSmtpEmail.subject = asuntoLimpio;
+
+        if (html) {
+            sendSmtpEmail.htmlContent = html;
+            if (texto) sendSmtpEmail.textContent = texto;
+        } else {
+            sendSmtpEmail.textContent = texto || "";
+        }
+
         const response = await apiInstance.sendTransacEmail(sendSmtpEmail);
-        console.log(`✅ Email enviado a: ${para} - Message ID: ${response.messageId}`);
+        console.log(`✅ Email enviado: "${asuntoLimpio.slice(0, 40)}" - ID: ${response.messageId}`);
         return { success: true, messageId: response.messageId };
     } catch (error) {
-        const errorMsg = error.response?.body || error.message;
-        console.error("❌ Error Brevo:", errorMsg);
-        return { success: false, error: errorMsg };
+        // El detalle completo solo va al log del servidor
+        console.error("❌ Error Brevo:", error.response?.body || error.message);
+        return { success: false, error: error.message };
     }
 };
 
